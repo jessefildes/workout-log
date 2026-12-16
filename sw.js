@@ -1,5 +1,5 @@
 // Opens the app without a connection. Tries the network first so updates arrive, then falls back to the saved copy.
-const CACHE='workout-log-v1',SHELL=['./','index.html','style.css','app.js','manifest.webmanifest','icon-192.png','icon-512.png'];
+const CACHE='workout-log-v2',SHELL=['./','index.html','style.css','app.js','manifest.webmanifest','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith('workout-log-')&&n!==CACHE).map(n=>caches.delete(n)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{

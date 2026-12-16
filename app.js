@@ -15,14 +15,14 @@ const ICON={back:I('<path d="M15 5l-7 7 7 7"/>'),gear:I('<path d="M4 7h9M19 7h1M
 const KEY='workout-log-data',TIMER='workout-log-timer';
 const START=['Bench Press','Incline Bench Press','Dumbbell Bench Press','Overhead Press','Lateral Raise','Triceps Pushdown','*Dips','*Pull-Up','*Chin-up','Lat Pulldown','Barbell Row','Seated Cable Row','Face Pull','Barbell Curl','Hammer Curl','Squat','Leg Press','Romanian Deadlift','Deadlift','Leg Curl','Calf Raise','Cable Crunch','*Hanging Leg Raise'];
 const slug=n=>n.toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,40)||'x';
-const SET={theme:'auto',text:100,sound:'chime',volume:45,buzz:false,auto:false,order:'desc',backup:''};
+const SET={theme:'auto',text:100,sound:'chime',volume:45,buzz:false,auto:false,order:'desc',backup:'',bwcopy:'text'};
 function fresh(){const ex={};for(const s of START){const n=s.replace('*','');ex[slug(n)]={name:n,mode:s[0]==='*'?'bw':'kg',note:''}}return{v:1,exercises:ex,workouts:{},routine:{},settings:{...SET}}}
 function tidy(d){ // accepts only the shape this app writes
   if(!d||typeof d!=='object'||typeof d.exercises!=='object'||typeof d.workouts!=='object')throw Error('shape');
-  const o={v:1,exercises:{},workouts:{},routine:{},settings:{...SET,...d.settings}},id=/^[a-z0-9]{1,60}$/;
+  const o={v:1,exercises:{},workouts:{},routine:{},settings:{...SET,bwcopy:'formula',...d.settings}},id=/^[a-z0-9]{1,60}$/;
   for(const[k,e]of Object.entries(d.exercises))if(id.test(k)&&e.name)o.exercises[k]={name:String(e.name),mode:['kg','bw','bw2'].includes(e.mode)?e.mode:'kg',note:String(e.note||''),...(e.fav?{fav:true}:{}),...(e.hidden?{hidden:true}:{})};
   for(const[k,w]of Object.entries(d.workouts)){if(!id.test(k)||!/^\d{4}-\d\d-\d\d$/.test(w.date)||!Array.isArray(w.entries))continue;
-    o.workouts[k]={date:w.date,at:String(w.at||w.date),active:!!w.active,copied:!!w.copied,...(w.imported?{imported:true}:{}),entries:w.entries.filter(e=>o.exercises[e.x]).map(e=>({x:e.x,mode:['kg','bw','bw2'].includes(e.mode)?e.mode:'kg',note:String(e.note||''),sets:e.sets.map(s=>({w:String(s.w??''),r:String(s.r??''),f:!!s.f,...(s.d?{d:true}:{})}))}))}}
+    o.workouts[k]={date:w.date,at:String(w.at||w.date),active:!!w.active,copied:!!w.copied,note:String(w.note||''),...(w.imported?{imported:true}:{}),entries:w.entries.filter(e=>o.exercises[e.x]).map(e=>({x:e.x,mode:['kg','bw','bw2'].includes(e.mode)?e.mode:'kg',note:String(e.note||''),sets:e.sets.map(s=>({w:String(s.w??''),r:String(s.r??''),f:!!s.f,...(s.d?{d:true}:{})}))}))}}
   for(let i=0;i<7;i++){const r=d.routine?.[i];if(r)o.routine[i]={name:String(r.name||''),ex:(r.ex||[]).filter(x=>o.exercises[x])}}
   return o;
 }
@@ -52,34 +52,36 @@ const ups=(e,id)=>{const l=lastTime(e.x,id);return l?e.sets.filter((s,i)=>beat(e
 const upTag=n=>n?`<span class="tag up">${n} set${n>1?'s':''} up on last time</span>`:'';
 
 /* ---------- export ---------- */
-function rows(w){ // one tracker row per exercise and weight: date, exercise, weight, reps for sets 1 to 5
+const cellText=t=>{t=String(t||'').replace(/\s+/g,' ').trim().replace(/^[=+\-@]/,'· $&');return t[0]==='"'?'"'+t.replace(/"/g,'""')+'"':t};
+/* one spreadsheet row per exercise and weight: date, exercise, weight, reps for sets 1 to 5, exercise note, workout note */
+function rows(w){
   const r=[];
   for(const e of real(w)){let first=true;
     for(const g of groups(e))for(let i=0;i<g.s.length;i+=5){
-      const n=val(g.w),wt=e.mode==='kg'?(g.w===''?'':String(n)):(e.mode==='bw2'?'=BW*2':'=BW')+(n?(n>0?'+':'')+n:'');
+      const n=val(g.w),add=n?(n>0?'+':'')+n:'',bw=P().bwcopy==='formula'?(e.mode==='bw2'?'=BW*2':'=BW'):(e.mode==='bw2'?'2xBW':'BW'),wt=e.mode==='kg'?(g.w===''?'':String(n)):bw+add;
       const reps=g.s.slice(i,i+5).map(s=>s.r+(s.f?'*':''));while(reps.length<5)reps.push('');
-      r.push({c:[r.length?'':w.date,name(e),wt,...reps],note:first?(e.note||'').replace(/\s+/g,' ').trim().replace(/^[=+\-@]/,'· $&'):''});first=false}}
+      r.push([r.length?'':w.date,name(e),wt,...reps,first?cellText(e.note):'',r.length?'':cellText(w.note)]);first=false}}
   return r;
 }
 const oldest=ids=>list().filter(w=>ids.includes(w.id)).reverse();
-let manual='',copiedNotes=null;
+let manual='';
 async function clip(text){
   try{await navigator.clipboard.writeText(text);return true}catch{}
   const t=document.createElement('textarea');t.value=text;document.body.append(t);t.select();let ok=false;try{ok=document.execCommand('copy')}catch{}t.remove();return ok;
 }
 async function copy(ids){
   const r=oldest(ids).flatMap(rows);if(!r.length)return toast('Nothing logged in that workout yet.');
-  const text=r.map(x=>x.c.join('\t')).join('\n');
+  const text=r.map(x=>x.join('\t')).join('\n');
   if(await clip(text)){
-    for(const i of ids)if(!D.workouts[i].imported)D.workouts[i].copied=true;save();
-    copiedNotes=r.some(x=>x.note)?r.map(x=>x.note).join('\n'):null;picking=false;manual='';render();
-    toast(`${ids.length>1?ids.length+' workouts copied':'Copied'}. Paste in the Date column of the first empty row in Workout Log.`);
+    for(const i of ids)D.workouts[i].copied=true;save();
+    picking=false;manual='';render();
+    toast(`${ids.length>1?ids.length+' workouts copied':'Copied'}. Paste into the first empty row of your spreadsheet.`);
   }else{manual=text;render();toast('Your phone blocked the copy. Select the text in the box and copy it.')}
 }
 function csv(ids){
   const q=v=>{v=String(v);if(/^[=+\-@]/.test(v)&&isNaN(v))v="'"+v;return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  const kind={kg:'Weight',bw:'Bodyweight + added',bw2:'2x bodyweight + added'},out=[['Date','Exercise','Load type','Weight (kg)','Set','Reps','To failure','Note']];
-  for(const w of oldest(ids))for(const e of real(w))filled(e).forEach((s,i)=>out.push([w.date,name(e),kind[e.mode],s.w===''?(e.mode==='kg'?'':0):val(s.w),i+1,s.r,s.f?'Yes':'No',i?'':e.note]));
+  const kind={kg:'Weight',bw:'Bodyweight + added',bw2:'2x bodyweight + added'},out=[['Date','Exercise','Load type','Weight (kg)','Set','Reps','To failure','Exercise note','Workout note']];
+  for(const w of oldest(ids))real(w).forEach((e,j)=>filled(e).forEach((s,i)=>out.push([w.date,name(e),kind[e.mode],s.w===''?(e.mode==='kg'?'':0):val(s.w),i+1,s.r,s.f?'Yes':'No',i?'':e.note,i||j?'':w.note||''])));
   file(`workouts-${iso(new Date())}.csv`,'﻿'+out.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv');
 }
 function file(n,text,type){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([text],{type}));a.href=u;a.download=n;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);toast(`Saved ${n} to your downloads.`)}
@@ -90,7 +92,7 @@ const stale=()=>{const n=list().filter(w=>!w.active&&!w.imported&&w.date>=(P().b
 let view='h',rid='',rx='',q='',picking=false,chosen=new Set(),shown=25,sure='',editing=false,pending=null;
 const go=r=>{if(location.hash.slice(1)===r){parse();render()}else location.hash=r};
 const back=r=>location.replace('#'+r);
-function parse(){const p=location.hash.slice(1).split('-');view=SCREENS[p[0]]?p[0]:'h';rid=p[1]||'';rx=p[2]||'';q='';sure='';manual='';copiedNotes=null;pending=null;picking=editing=false;chosen.clear()}
+function parse(){const p=location.hash.slice(1).split('-');view=SCREENS[p[0]]?p[0]:'h';rid=p[1]||'';rx=p[2]||'';q='';sure='';manual='';pending=null;picking=editing=false;chosen.clear()}
 addEventListener('hashchange',()=>{parse();render();scrollTo(0,0)});
 const head=(t,to,extra='')=>`<div class="head"><button class="round soft" data-a="up" data-to="${to}" aria-label="Back">${ICON.back}</button><h1>${esc(t)}</h1>${extra}</div>`;
 const seg=(k,opts,cur,label)=>`<div class="seg" role="group" aria-label="${label}">${opts.map(([v,t])=>`<button data-a="pref" data-k="${k}" data-v="${v}" aria-pressed="${String(cur)===String(v)}">${t}</button>`).join('')}</div>`;
@@ -101,6 +103,7 @@ const match=e=>q.trim().toLowerCase().split(/\s+/).every(t=>e.name.toLowerCase()
 const exists=()=>exs().find(e=>e.name.toLowerCase()===q.trim().toLowerCase());
 const star=e=>`<button class="ic ${e.fav?'on':''}" data-a="fav" data-x="${e.id}" aria-pressed="${!!e.fav}" aria-label="Favourite ${esc(e.name)}">${ICON.star}</button>`;
 
+const wnote=w=>`<label class="f">Workout notes, optional<textarea id="wnote" rows="2" placeholder="Such as fasted, energy, sleep">${esc(w.note)}</textarea></label>`;
 const SCREENS={h:home,p:picker,e:exercise,y:history,w:detail,s:settings,r:routine,d:day,m:manage,x:editEx};
 function render(){
   look();wake();
@@ -118,7 +121,7 @@ function picker(){
   const w=D.workouts[rid],r=real(w);
   app.innerHTML=head(w.active?'Choose an exercise':'Add an exercise',w.active?'h':'w-'+rid)+search('Search exercises')+
   `<div id="sofar">${r.length?`<h2>Done so far</h2><ul>${r.map(e=>`<li><button class="go" data-a="ex" data-x="${e.x}"><b>${esc(name(e))}</b><small>${esc(summary(e).join(' · '))}</small>${upTag(ups(e,rid))}</button></li>`).join('')}</ul>`:''}
-  ${w.active?`<button class="pill ${r.length?'':'two'}" id="endw" data-a="endw">${r.length?'Finish workout':'Cancel workout'}</button>`:''}</div><div id="found"></div>`;
+  ${w.active?wnote(w)+`<button class="pill ${r.length?'':'two'}" id="endw" data-a="endw">${r.length?'Finish workout':'Cancel workout'}</button>`:''}</div><div id="found"></div>`;
   found();
 }
 function found(){
@@ -154,7 +157,7 @@ function exercise(){
   ${e.sets.map((s,i)=>`<div class="set"><b>${i+1}</b><input data-f="w" data-i="${i}" id="w${i}" inputmode="decimal" autocomplete="off" aria-label="Set ${i+1} weight" placeholder="${e.mode==='kg'?'':'0'}" value="${esc(s.w)}"><input data-f="r" data-i="${i}" id="r${i}" inputmode="numeric" autocomplete="off" aria-label="Set ${i+1} reps" placeholder="${esc(lr[i]?.r||'')}" value="${esc(s.r)}"><button class="fail" data-a="fail" data-i="${i}" aria-pressed="${!!s.f}" aria-label="Set ${i+1} taken to failure">Fail</button><button class="tick" data-a="tick" data-i="${i}" id="t${i}"></button></div>`).join('')}
   <p class="dim sm mt" id="legend"></p>
   <div class="flow mt"><button class="mini" data-a="addset">Add set</button>${e.sets.length>1?'<button class="mini" data-a="delset">Remove last set</button>':''}</div>
-  <label class="f">Note for this session, optional<input data-f="n" id="snote" autocomplete="off" value="${esc(e.note)}"></label>
+  <label class="f">Exercise note for this session, optional<input data-f="n" id="snote" autocomplete="off" value="${esc(e.note)}"></label>
   <button class="pill" id="endx" data-a="endx" style="margin-top:18px">${w.active?'Finish exercise':'Done editing'}</button>`;
   marks();
 }
@@ -169,19 +172,20 @@ function history(){
   app.innerHTML=head('Workout history','h')+(all.length?`<div class="flow"><button class="mini" data-a="order">${asc?'Oldest first':'Newest first'}</button><button class="mini" data-a="${picking?'cancelpick':'pick'}" id="pick">${picking?'Cancel':'Export selected'}</button></div>`:'')+
   (picking?`<div class="flow mt"><button class="mini" data-a="allpick">Select all</button>${fresh.length?`<button class="mini" data-a="freshpick">Not copied yet (${fresh.length})</button>`:''}</div>`:'')+after()+
   (all.length?`<ul class="mt">${all.slice(0,shown).map(w=>{const inner=`<b>${esc(nice(w.date))}</b><small>${esc(real(w).map(name).join(', '))}</small>${w.copied?'':'<span class="tag">Not copied yet</span>'}`;
-    return picking?`<li><label class="go" for="c${w.id}">${inner}</label><input type="checkbox" id="c${w.id}" data-c="${w.id}" ${chosen.has(w.id)?'checked':''}></li>`:`<li><button class="go" data-a="to" data-to="w-${w.id}">${inner}</button>${w.imported?'':`<button class="mini" data-a="copy" data-id="${w.id}" aria-label="Copy ${esc(nice(w.date))}">Copy</button>`}</li>`}).join('')}</ul>${all.length>shown?'<button class="pill two" data-a="more">Show more</button>':''}`:'<p class="dim">Finished workouts will show here.</p>')+
+    return picking?`<li><label class="go" for="c${w.id}">${inner}</label><input type="checkbox" id="c${w.id}" data-c="${w.id}" ${chosen.has(w.id)?'checked':''}></li>`:`<li><button class="go" data-a="to" data-to="w-${w.id}">${inner}</button><button class="mini" data-a="copy" data-id="${w.id}" aria-label="Copy ${esc(nice(w.date))}">Copy</button></li>`}).join('')}</ul>${all.length>shown?'<button class="pill two" data-a="more">Show more</button>':''}`:'<p class="dim">Finished workouts will show here.</p>')+
   (picking?`<div class="pair" style="position:sticky;bottom:calc(84px + env(safe-area-inset-bottom));background:var(--bg);padding:10px 0;margin-top:10px"><button class="pill" style="margin:0" id="confirm" data-a="confirm"></button><button class="pill two" style="margin:0" id="csv" data-a="csvpick">Save as CSV</button></div>`:'');
   count();
 }
-const after=()=>(manual?`<label class="f">Select all and copy<textarea id="manual" rows="6" readonly>${esc(manual)}</textarea></label>`:'')+(copiedNotes!==null?'<div class="info"><p class="sm">Session notes go in the tracker’s Notes column, so they copy separately. Paste them next to the first row you just pasted.</p><button class="mini mt" data-a="notes">Copy notes</button></div>':'');
-function count(){const c=$('#confirm');if(!c)return;const n=chosen.size;c.textContent=n?`Copy ${n} workout${n>1?'s':''}`:'Copy for tracker';c.disabled=$('#csv').disabled=!n}
+const after=()=>(manual?`<label class="f">Select all and copy<textarea id="manual" rows="6" readonly>${esc(manual)}</textarea></label>`:'');
+function count(){const c=$('#confirm');if(!c)return;const n=chosen.size;c.textContent=n?`Copy ${n} workout${n>1?'s':''}`:'Copy for spreadsheet';c.disabled=$('#csv').disabled=!n}
 function detail(){
   const w=D.workouts[rid],r=real(w);if(w.active){view='p';return picker()}
-  app.innerHTML=head(nice(w.date,1),'y')+`<div class="pair"><button class="pill" style="margin:0" id="copyw" data-a="copy" data-id="${rid}">${w.copied&&!w.imported?'Copy again':'Copy for tracker'}</button><button class="pill two" style="margin:0" data-a="csv1">Save as CSV</button></div>
-  <p class="dim sm mt">${w.imported?'This one came from your tracker, so it’s already there.':'Paste in the Date column of the first empty row in Workout Log.'}</p>${after()}
+  app.innerHTML=head(nice(w.date,1),'y')+`<div class="pair"><button class="pill" style="margin:0" id="copyw" data-a="copy" data-id="${rid}">Copy for spreadsheet</button><button class="pill two" style="margin:0" data-a="csv1">Save as CSV</button></div>
+  ${after()}
   ${stale()?'<div class="info"><p class="sm">It’s been a while since your last backup. Your workouts are only stored on this phone.</p><button class="mini mt" data-a="backup">Back up now</button></div>':''}
   <h2>Exercises</h2><ul>${r.map(e=>`<li><button class="go" data-a="ex" data-x="${e.x}"><b>${esc(name(e))}</b><small>${esc(summary(e).join(' · '))}</small>${e.note?`<small>${esc(e.note)}</small>`:''}${upTag(ups(e,rid))}</button></li>`).join('')}</ul>
   <p class="dim sm mt">Tap an exercise to fix it.</p><button class="mini mt" data-a="to" data-to="p-${rid}">Add exercise</button>
+  ${wnote(w)}
   <label class="f">Workout date<input type="date" id="date" value="${w.date}"></label>
   <button class="pill two bad" data-a="del" style="margin-top:22px">${sure==='del'?'Tap again to delete for good':'Delete workout'}</button>`;
 }
@@ -198,6 +202,7 @@ function settings(){
   <h2>Your data</h2><p class="dim sm">Workouts are stored only on this device, in this browser. Keep a backup somewhere safe. ${s.backup?'Last backup: '+esc(nice(s.backup,1))+'.':'No backup saved yet.'}</p>
   <div class="pair"><button class="pill" data-a="backup">Back up</button><button class="pill two" data-a="restore">Restore</button></div><input type="file" id="file" accept=".json,application/json" hidden>
   ${pending?`<div class="info"><p>This backup has ${Object.keys(pending.workouts).length} workouts. Restoring replaces the ${list().length} on this phone.</p><div class="pair"><button class="pill" data-a="dorestore">Replace</button><button class="pill two" data-a="norestore">Cancel</button></div></div>`:''}
+  <p class="dim sm mt">Bodyweight lifts copy to a spreadsheet as</p>${seg('bwcopy',[['text','BW+10'],['formula','=BW+10']],s.bwcopy,'Bodyweight format')}<p class="dim sm mt">Use =BW+10 only if your spreadsheet has a cell or formula named BW.</p>
   ${list().length?'<button class="pill two" data-a="csvall">Save everything as CSV</button>':''}`;awake();
 }
 const WEEK=[1,2,3,4,5,6,0];
@@ -215,7 +220,7 @@ function manage(){app.innerHTML=head('Exercises','s')+search('Search, or type a 
 function manageFound(){const l=exs().filter(match);l.sort((a,b)=>!!b.fav-!!a.fav);
   $('#found').innerHTML=(q.trim()&&!exists()?`<button class="pill two" data-a="newex">Add “${esc(q.trim())}” as a new exercise</button>`:'')+`<ul class="mt">${l.map(e=>`<li><button class="go" data-a="to" data-to="x-${e.id}"><b>${esc(e.name)}</b>${e.hidden?'<small>Hidden</small>':e.note?`<small>${esc(e.note)}</small>`:''}</button>${star(e)}</li>`).join('')}</ul>`}
 function editEx(){const x=D.exercises[rid];
-  app.innerHTML=head(x.name,'m',star({id:rid,...x}))+`<label class="f" style="margin:0">Name, matching your tracker<input id="xname" autocomplete="off" value="${esc(x.name)}"></label><label class="f">Notes<textarea id="xnote" rows="4">${esc(x.note)}</textarea></label>
+  app.innerHTML=head(x.name,'m',star({id:rid,...x}))+`<label class="f" style="margin:0">Name<input id="xname" autocomplete="off" value="${esc(x.name)}"></label><label class="f">Notes<textarea id="xnote" rows="4">${esc(x.note)}</textarea></label>
   <p class="f dim sm mt">Weight type</p><div class="seg">${[['kg','kg'],['bw','BW + kg'],['bw2','2× BW + kg']].map(([m,t])=>`<button data-a="xmode" data-m="${m}" aria-pressed="${x.mode===m}">${t}</button>`).join('')}</div>
   <button class="line mt" role="switch" aria-checked="${!!x.hidden}" data-a="hide"><span>Hide from lists<small>Past workouts keep it</small></span><i class="sw"></i></button><button class="pill" data-a="savex">Save</button>`}
 
@@ -223,11 +228,11 @@ let toastId;function toast(t){const b=$('#toast');b.textContent=t;b.hidden=false
 const prune=w=>{w.entries=w.entries.filter(e=>filled(e).length)};
 const act={
   to(b){go(b.dataset.to)},up(b){back(b.dataset.to)},
-  begin(){const a=active();if(a)return go('p-'+a.id);const id='w'+Date.now().toString(36);D.workouts[id]={date:iso(new Date()),at:new Date().toISOString(),active:true,copied:false,entries:[]};save();navigator.storage?.persist?.();go('p-'+id)},
+  begin(){const a=active();if(a)return go('p-'+a.id);const id='w'+Date.now().toString(36);D.workouts[id]={date:iso(new Date()),at:new Date().toISOString(),active:true,copied:false,note:'Started '+new Date().toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})+'. ',entries:[]};save();navigator.storage?.persist?.();go('p-'+id)},
   ex(b){go('e-'+rid+'-'+b.dataset.x)},
   fav(b){const x=D.exercises[b.dataset.x];x.fav=!x.fav;save();if(view==='e'||view==='x'){b.classList.toggle('on',x.fav);b.setAttribute('aria-pressed',x.fav)}else{const y=scrollY;found();scrollTo(0,y)}},
   newex(){const n=q.trim();let id=slug(n);while(D.exercises[id])id+='2';D.exercises[id]={name:n,mode:'kg',note:''};
-    if(view==='d'){today().ex.push(id);q='';save();day()}else{save();go(view==='m'?'x-'+id:'e-'+rid+'-'+id)}toast('Added. If you use the tracker, add it to the exercise list on its Settings sheet too.')},
+    if(view==='d'){today().ex.push(id);q='';save();day()}else{save();go(view==='m'?'x-'+id:'e-'+rid+'-'+id)}toast('Exercise added.')},
   endw(){const w=D.workouts[rid],id=rid;prune(w);if(!w.entries.length){delete D.workouts[id];save();return back('h')}w.active=false;save();halt();back('w-'+id)},
   endx(){const w=D.workouts[rid],id=rid;const keep=w.entries.filter(e=>filled(e).length);if(!w.active&&!keep.length)return toast('A workout needs at least one set. Delete it from its page instead.');w.entries=keep;save();back((w.active?'p-':'w-')+id)},
   edit(){editing=!editing;exercise();if(editing)$('#xnote').focus()},
@@ -238,10 +243,10 @@ const act={
   addset(){const e=entry();e.sets.push({w:e.sets.at(-1).w,r:'',f:false});changed();exercise()},
   delset(){entry().sets.pop();changed();exercise()},
   order(){P().order=P().order==='asc'?'desc':'asc';save();history()},
-  pick(){picking=true;copiedNotes=null;history()},cancelpick(){picking=false;chosen.clear();history()},
+  pick(){picking=true;history()},cancelpick(){picking=false;chosen.clear();history()},
   allpick(){list().forEach(w=>w.active||chosen.add(w.id));shown=1e4;history()},freshpick(){chosen=new Set(list().filter(w=>!w.active&&!w.copied).map(w=>w.id));shown=1e4;history()},
   confirm(){const c=[...chosen];copy(c).then(()=>{if(!picking)chosen.clear()})},csvpick(){csv([...chosen]);picking=false;chosen.clear();history()},csv1(){csv([rid])},csvall(){csv(list().filter(w=>!w.active).map(w=>w.id))},
-  more(){shown+=50;history()},copy(b){copy([b.dataset.id])},async notes(){if(await clip(copiedNotes))toast('Notes copied. Paste in the Notes column.')},
+  more(){shown+=50;history()},copy(b){copy([b.dataset.id])},
   del(){if(sure!=='del'){sure='del';return detail()}delete D.workouts[rid];save();back('y');toast('Workout deleted.')},
   pref(b){const k=b.dataset.k,v=b.dataset.v;P()[k]=k==='text'?+v:v;save();look();settings();if(k==='sound'){if(began)queue();signal(3)}},
   flip(b){const k=b.dataset.k;P()[k]=!P()[k];save();b.setAttribute('aria-checked',P()[k]);if(k==='buzz')buzz(3)},
@@ -255,6 +260,7 @@ app.addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(b&&ac
 app.addEventListener('input',ev=>{
   const t=ev.target,f=t.dataset.f;
   if(t.id==='q'){q=t.value;return found()}
+  if(t.id==='wnote'){const w=D.workouts[rid];w.note=t.value;if(!w.active)w.copied=false;return save()}
   if(t.id==='dname'){today().name=t.value.trim();return save()}
   if(!f)return;const e=entry();
   if(f==='n')e.note=t.value;
@@ -267,7 +273,7 @@ app.addEventListener('input',ev=>{
 app.addEventListener('change',async ev=>{
   const t=ev.target,f=t.dataset.f;
   if(t.dataset.c){t.checked?chosen.add(t.dataset.c):chosen.delete(t.dataset.c);return count()}
-  if(t.id==='date'&&t.value){const w=D.workouts[rid];w.date=t.value;if(!w.imported)w.copied=false;save();return render()}
+  if(t.id==='date'&&t.value){const w=D.workouts[rid];w.date=t.value;w.copied=false;save();return render()}
   if(t.id==='file'&&t.files[0]){try{const d=tidy(JSON.parse(await t.files[0].text()));pending=d;if(!list().length)act.dorestore();else settings()}catch{toast('That file isn’t a Workout Log backup.')}return}
   if(f==='w'||f==='r'){const i=+t.dataset.i;t.value=entry().sets[i][f];if(f==='r'){setDone(i);save()}}
 });
@@ -293,12 +299,12 @@ function hush(){for(const n of nodes)try{n.stop(0);n.disconnect()}catch{}nodes=[
 function queue(){if(!ctx)return;hush();for(let h=1;h<=6;h++){const d=(began+h*3e4-Date.now())/1000;if(d>0)nodes.push(...chime(h,ctx.currentTime+d))}}
 const secs=()=>Math.floor((began?Date.now()-began:held)/1000);
 function face(){const s=secs(),on=!!began;$('#time').textContent=Math.floor(s/60)+':'+pad(s%60);const h=Math.floor(s/30);if(on&&h>block){block=h;if(h<=6&&s%30<2){flash();buzz(h)}}}
-function buttons(){const on=!!began,a=$('#again');$('#bar').classList.toggle('on',on);$('#stop').disabled=!on;a.innerHTML=on||held?ICON.again:ICON.play;a.setAttribute('aria-label',on||held?'Restart timer':'Start timer')}
+function buttons(){const on=!!began,a=$('#again');$('#bar').classList.toggle('on',on);$('#stop').disabled=!on&&!held;$('#stop').setAttribute('aria-label',on?'Stop timer':'Reset timer to zero');a.innerHTML=on||held?ICON.again:ICON.play;a.setAttribute('aria-label',on||held?'Restart timer':'Start timer')}
 const keepTimer=()=>{try{localStorage.setItem(TIMER,JSON.stringify({began,held}))}catch{}};
 function begin(){audio();began=Date.now();held=0;block=0;clearTimeout(hitId);$('#bar').classList.remove('hit');if(ctx)(ctx.state==='running'?Promise.resolve():ctx.resume()).then(()=>began&&queue()).catch(()=>{});run()}
 function run(){clearInterval(tick);tick=setInterval(face,200);face();buttons();keepTimer();wake()}
 function halt(){if(!began)return;held=Date.now()-began;began=0;hush();clearInterval(tick);face();buttons();keepTimer();wake()}
-$('#again').onclick=begin;$('#stop').innerHTML=ICON.stop;$('#stop').onclick=halt;
+$('#again').onclick=begin;$('#stop').innerHTML=ICON.stop;$('#stop').onclick=()=>{if(began)return halt();held=0;face();buttons();keepTimer()};
 try{const t=JSON.parse(localStorage.getItem(TIMER));if(t?.began&&Date.now()-t.began<18e5){began=t.began;block=Math.floor(secs()/30);run();addEventListener('pointerdown',()=>{audio();ctx?.resume().then(()=>began&&queue())},{once:true})}else if(t?.held)held=t.held}catch{}
 const vol=()=>{$('#volume').value=P().volume;$('#volout').textContent=P().volume?P().volume+'%':'Silent';$('#spk').innerHTML=P().volume?ICON.spk:ICON.mute};
 $('#spk').onclick=()=>{const v=$('#vol');v.hidden=!v.hidden;$('#spk').setAttribute('aria-expanded',!v.hidden)};
