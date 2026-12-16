@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Workout Log</title>
+<meta name="description" content="A simple workout log with a rest timer. Your data stays on your device.">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app"></main>
+<div id="toast" role="status" hidden></div>
+<div id="bar" role="group" aria-label="Rest timer">
+  <div id="vol" hidden><label for="volume">Timer volume</label><input id="volume" type="range" min="0" max="100" step="1"><output id="volout" for="volume"></output></div>
+  <div class="in"><span id="time" role="timer">0:00</span>
+    <button id="spk" class="round soft" aria-label="Timer volume" aria-expanded="false"></button>
+    <button id="stop" class="round soft" aria-label="Stop timer"></button>
+    <button id="again" class="round" aria-label="Start timer"></button></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
